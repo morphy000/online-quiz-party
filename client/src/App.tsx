@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getSocket } from './lib/socket';
+import { realtime } from './lib/realtime';
 import { soundEngine } from './lib/soundEngine';
+import { DEFAULT_QUIZZES } from './data/defaultQuizzes';
 import { QuizPack, QuizQuestion, RoomState } from './types';
 import { HomeScreen } from './components/HomeScreen';
 import { LobbyScreen } from './components/LobbyScreen';
@@ -16,7 +17,7 @@ interface SavedSession {
 }
 
 export default function App() {
-  const [quizzes, setQuizzes] = useState<QuizPack[]>([]);
+  const [quizzes, setQuizzes] = useState<QuizPack[]>(DEFAULT_QUIZZES);
   const [room, setRoom] = useState<RoomState | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [error, setError] = useState('');
@@ -41,22 +42,21 @@ export default function App() {
     };
   }, []);
 
-  // Load default quiz packs
+  // Load quizzes from server API if running with backend (fallback is already bundled DEFAULT_QUIZZES)
   useEffect(() => {
+    if (realtime.isPeerMode()) return;
     fetch('/api/quizzes')
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (Array.isArray(data?.quizzes)) {
+        if (Array.isArray(data?.quizzes) && data.quizzes.length > 0) {
           setQuizzes(data.quizzes);
         }
       })
       .catch(() => {});
   }, []);
 
-  // Connect socket & listen for room state updates
+  // Subscribe to room state updates (Socket.IO in server mode, PeerJS WebRTC in GitHub Pages mode)
   useEffect(() => {
-    const socket = getSocket();
-
     const handleRoomState = (nextState: RoomState) => {
       setClockOffsetMs(nextState.serverTime - Date.now());
       setRoom(nextState);
@@ -64,13 +64,14 @@ export default function App() {
       setLoading(false);
     };
 
-    const handleConnect = () => {
+    const handleSocketReconnect = () => {
+      if (realtime.isPeerMode()) return;
       try {
         const raw = sessionStorage.getItem(SESSION_KEY);
         if (!raw) return;
         const saved: SavedSession = JSON.parse(raw);
         if (saved?.code && saved?.token) {
-          socket.emit('room:join', { code: saved.code, token: saved.token }, (res: { error?: string }) => {
+          realtime.joinRoom({ code: saved.code, token: saved.token }).then((res) => {
             if (res?.error) {
               sessionStorage.removeItem(SESSION_KEY);
             }
@@ -81,17 +82,7 @@ export default function App() {
       }
     };
 
-    socket.on('room:state', handleRoomState);
-    socket.on('connect', handleConnect);
-
-    if (socket.connected) {
-      handleConnect();
-    }
-
-    return () => {
-      socket.off('room:state', handleRoomState);
-      socket.off('connect', handleConnect);
-    };
+    return realtime.subscribeState(handleRoomState, handleSocketReconnect);
   }, []);
 
   const saveSession = (code: string, token: string) => {
@@ -116,28 +107,22 @@ export default function App() {
     window.history.replaceState({}, '', url.toString());
   };
 
-  const handleJoinRoom = (code: string, name: string, avatar: string) => {
+  const handleJoinRoom = async (code: string, name: string, avatar: string) => {
     soundEngine.unlock();
     setLoading(true);
     setError('');
-    const socket = getSocket();
-    socket.emit(
-      'room:join',
-      { code, name, avatar },
-      (res: { error?: string; code?: string; token?: string }) => {
-        setLoading(false);
-        if (res?.error) {
-          setError(res.error);
-          return;
-        }
-        if (res?.code && res?.token) {
-          saveSession(res.code, res.token);
-        }
-      }
-    );
+    const res = await realtime.joinRoom({ code, name, avatar });
+    setLoading(false);
+    if (res?.error) {
+      setError(res.error);
+      return;
+    }
+    if (res?.code && res?.token) {
+      saveSession(res.code, res.token);
+    }
   };
 
-  const handleCreateRoom = (payload: {
+  const handleCreateRoom = async (payload: {
     quizId?: string;
     quizTitle?: string;
     customQuestions?: QuizQuestion[];
@@ -148,29 +133,21 @@ export default function App() {
     soundEngine.unlock();
     setLoading(true);
     setError('');
-    const socket = getSocket();
-    socket.emit(
-      'room:create',
-      payload,
-      (res: { error?: string; code?: string; token?: string }) => {
-        setLoading(false);
-        if (res?.error) {
-          setError(res.error);
-          return;
-        }
-        if (res?.code && res?.token) {
-          saveSession(res.code, res.token);
-        }
-      }
-    );
+    const res = await realtime.createRoom(payload);
+    setLoading(false);
+    if (res?.error) {
+      setError(res.error);
+      return;
+    }
+    if (res?.code && res?.token) {
+      saveSession(res.code, res.token);
+    }
   };
 
-  const handleStartGame = () => {
+  const handleStartGame = async () => {
     soundEngine.unlock();
-    const socket = getSocket();
-    socket.emit('game:start', {}, (res: { error?: string }) => {
-      if (res?.error) setError(res.error);
-    });
+    const res = await realtime.startGame();
+    if (res?.error) setError(res.error);
   };
 
   const handleUpdateQuiz = (payload: {
@@ -178,36 +155,32 @@ export default function App() {
     quizTitle?: string;
     customQuestions?: QuizQuestion[];
   }) => {
-    const socket = getSocket();
-    socket.emit('room:updateQuiz', payload);
+    realtime.updateQuiz(payload);
   };
 
   const handleSubmitAnswer = (optionIndex: number) => {
-    const socket = getSocket();
-    socket.emit('game:answer', { optionIndex });
+    realtime.submitAnswer(optionIndex);
   };
 
   const handleForceFinish = () => {
-    const socket = getSocket();
-    socket.emit('game:finishQuestion', {});
+    realtime.forceFinishQuestion();
   };
 
   const handleNext = () => {
-    const socket = getSocket();
-    socket.emit('game:next', {});
+    realtime.nextStep();
   };
 
   const handlePlayAgain = () => {
     soundEngine.stopWinnerMusic();
-    const socket = getSocket();
-    socket.emit('game:playAgain', {});
+    realtime.playAgain();
   };
 
   const handleLeave = () => {
     soundEngine.stopWinnerMusic();
+    realtime.leave();
     clearSession();
     setRoom(null);
-    window.location.href = '/';
+    initialRoomCode.current = '';
   };
 
   return (

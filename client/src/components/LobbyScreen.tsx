@@ -24,7 +24,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [qrUrl, setQrUrl] = useState<string>('');
   const [editorOpen, setEditorOpen] = useState(false);
 
-  const inviteUrl = `${window.location.origin}/?room=${room.code}`;
+  const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
 
   useEffect(() => {
     QRCode.toDataURL(inviteUrl, {
