@@ -7,7 +7,9 @@ class SoundEngine {
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (typeof window === 'undefined') return null;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
     if (!this.ctx) {
       this.ctx = new AudioCtx();
@@ -18,12 +20,34 @@ class SoundEngine {
     return this.ctx;
   }
 
+  /**
+   * Reliable iOS Safari & Chrome Web Audio unlock on user gesture.
+   */
   unlock() {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    if (typeof window === 'undefined') return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!this.ctx) {
+      this.ctx = new AudioCtx();
     }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    try {
+      const buffer = this.ctx.createBuffer(1, 1, 22050);
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.ctx.destination);
+      source.start(0);
+    } catch {
+      // ignore
+    }
+  }
+
+  isAudioSuspended(): boolean {
+    return !this.muted && Boolean(this.ctx && this.ctx.state === 'suspended');
   }
 
   setMuted(value: boolean) {
@@ -46,20 +70,24 @@ class SoundEngine {
   ) {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime + startOffsetSec;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
+    try {
+      const now = ctx.currentTime + startOffsetSec;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
 
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + durationSec + 0.02);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + durationSec + 0.02);
+    } catch {
+      // ignore scheduling edge cases
+    }
   }
 
   playSelect() {
@@ -115,15 +143,13 @@ class SoundEngine {
     const playSequence = () => {
       if (!this.isMusicPlaying || this.muted) return;
 
-      // 1) Triumphant brassy fanfare intro
       const fanfare: Array<[number, number, number, OscillatorType, number]> = [
-        [523.25, 0.0, 0.14, 'triangle', 0.18], // C5
-        [659.25, 0.12, 0.14, 'triangle', 0.18], // E5
-        [783.99, 0.24, 0.14, 'triangle', 0.2], // G5
-        [1046.5, 0.38, 0.45, 'triangle', 0.24], // C6
-        [783.99, 0.68, 0.16, 'triangle', 0.16], // G5
-        [1046.5, 0.86, 0.65, 'triangle', 0.25], // C6!
-        // Harmony chord under final fanfare hit
+        [523.25, 0.0, 0.14, 'triangle', 0.18],
+        [659.25, 0.12, 0.14, 'triangle', 0.18],
+        [783.99, 0.24, 0.14, 'triangle', 0.2],
+        [1046.5, 0.38, 0.45, 'triangle', 0.24],
+        [783.99, 0.68, 0.16, 'triangle', 0.16],
+        [1046.5, 0.86, 0.65, 'triangle', 0.25],
         [523.25, 0.86, 0.65, 'sine', 0.13],
         [659.25, 0.86, 0.65, 'sine', 0.13],
         [783.99, 0.86, 0.65, 'sine', 0.13]
@@ -131,11 +157,9 @@ class SoundEngine {
 
       fanfare.forEach(([f, t, d, wave, g]) => this.playTone(f, t, d, wave, g));
 
-      // 2) Upbeat festive party melody (bright synth bells + bouncy bass)
-      const beat = 0.24; // ~125 BPM half-beat
+      const beat = 0.24;
       const offset = 1.6;
       const melody: Array<[number, number, number]> = [
-        // [freq, beatStart, beatLen]
         [523.25, 0, 1], [659.25, 1, 1], [783.99, 2, 1], [880.0, 3, 1],
         [783.99, 4, 1.5], [659.25, 5.5, 0.5], [523.25, 6, 2],
 
@@ -158,7 +182,6 @@ class SoundEngine {
 
       melody.forEach(([f, b, len]) => {
         this.playTone(f, offset + b * beat, len * beat * 0.92, 'triangle', 0.14);
-        // Sparkle overtone
         this.playTone(f * 2, offset + b * beat, len * beat * 0.45, 'sine', 0.04);
       });
 
@@ -166,7 +189,6 @@ class SoundEngine {
         this.playTone(f, offset + b * beat, len * beat * 0.85, 'sine', 0.15);
       });
 
-      // Gentle loop after ~9.6 seconds
       const loopMs = Math.round((offset + 32 * beat + 0.5) * 1000);
       const timerId = window.setTimeout(() => {
         if (this.isMusicPlaying && !this.muted) {

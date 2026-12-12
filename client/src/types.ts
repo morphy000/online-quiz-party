@@ -88,3 +88,25 @@ export function formatScore(score: number): string {
   const rounded = Math.round(score * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
+
+export function pluralizePoints(score: number): string {
+  const rounded = Math.round(score * 10) / 10;
+  if (!Number.isInteger(rounded)) return 'балла';
+  const abs = Math.abs(rounded);
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'баллов';
+  if (mod10 === 1) return 'балл';
+  if (mod10 >= 2 && mod10 <= 4) return 'балла';
+  return 'баллов';
+}
+
+export function pluralizeQuestions(count: number): string {
+  const abs = Math.abs(count);
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'вопросов';
+  if (mod10 === 1) return 'вопрос';
+  if (mod10 >= 2 && mod10 <= 4) return 'вопроса';
+  return 'вопросов';
+}

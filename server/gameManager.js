@@ -198,11 +198,22 @@ class GameManager {
       return { error: 'Эта игра уже завершилась. Попросите ведущего начать новую!' };
     }
 
-    // Prevent duplicate names in the same room
+    // Prevent duplicate names in the same room; reclaim disconnected slot seamlessly
     const lowerName = cleanName.toLowerCase();
     for (const p of room.players.values()) {
-      if (p.name.toLowerCase() === lowerName && p.connected) {
-        return { error: 'Игрок с таким именем уже в комнате. Выберите другое имя!' };
+      if (p.name.toLowerCase() === lowerName) {
+        if (p.connected) {
+          return { error: 'Игрок с таким именем уже в комнате. Выберите другое имя!' };
+        }
+        p.socketId = socket.id;
+        p.connected = true;
+        if (avatar) p.avatar = avatar;
+        socket.join(normalizedCode);
+        socket.data.roomCode = normalizedCode;
+        socket.data.playerToken = p.token;
+        socket.data.isHost = Boolean(p.isHost);
+        this.broadcastRoomState(room);
+        return { code: normalizedCode, token: p.token, isHost: Boolean(p.isHost), reconnected: true };
       }
     }
 

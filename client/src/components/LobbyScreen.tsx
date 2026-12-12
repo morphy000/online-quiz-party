@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Copy, Check, Play, Users, Sparkles, Timer, Zap, LogOut, Pencil } from 'lucide-react';
-import { QuizPack, QuizQuestion, RoomState } from '../types';
+import { QuizPack, QuizQuestion, RoomState, pluralizeQuestions } from '../types';
 import { QuizEditorModal } from './QuizEditorModal';
 
 interface LobbyScreenProps {
   room: RoomState;
   quizzes: QuizPack[];
+  currentCustomQuestions?: QuizQuestion[] | null;
   onStartGame: () => void;
   onUpdateQuiz: (payload: { quizId?: string; quizTitle?: string; customQuestions?: QuizQuestion[] }) => void;
   onLeave: () => void;
@@ -15,6 +16,7 @@ interface LobbyScreenProps {
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   room,
   quizzes,
+  currentCustomQuestions,
   onStartGame,
   onUpdateQuiz,
   onLeave
@@ -37,10 +39,29 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   }, [inviteUrl]);
 
   const copyText = async (text: string, which: 'code' | 'link') => {
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
     } catch {
-      // fallback
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // ignore
+      }
     }
     if (which === 'code') {
       setCopiedCode(true);
@@ -125,7 +146,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             {/* Rules strip */}
             <div className="mt-6 pt-4 border-t border-white/10 flex flex-wrap gap-3 text-xs font-bold text-white/80">
               <span className="flex items-center gap-1.5 bg-white/5 px-3 py-1.5 rounded-xl">
-                <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" /> {room.totalQuestions} вопросов
+                <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" /> {room.totalQuestions}{' '}
+                {pluralizeQuestions(room.totalQuestions)}
               </span>
               <span className="flex items-center gap-1.5 bg-white/5 px-3 py-1.5 rounded-xl">
                 <Timer className="w-3.5 h-3.5 text-cyan-400" /> 20 сек на каждый
@@ -257,7 +279,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {editorOpen && (
         <QuizEditorModal
           initialTitle={room.quizTitle}
-          initialQuestions={quizzes.find((q) => q.title === room.quizTitle)?.questions || []}
+          initialQuestions={
+            currentCustomQuestions ||
+            quizzes.find((q) => q.title === room.quizTitle)?.questions ||
+            []
+          }
           onSave={(title, questions) => {
             onUpdateQuiz({ quizTitle: title, customQuestions: questions });
             setEditorOpen(false);

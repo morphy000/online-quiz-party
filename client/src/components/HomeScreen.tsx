@@ -8,6 +8,7 @@ interface HomeScreenProps {
   quizzes: QuizPack[];
   error: string;
   loading: boolean;
+  onClearError?: () => void;
   onJoinRoom: (code: string, name: string, avatar: string) => void;
   onCreateRoom: (payload: {
     quizId?: string;
@@ -24,10 +25,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   quizzes,
   error,
   loading,
+  onClearError,
   onJoinRoom,
   onCreateRoom
 }) => {
-  const [tab, setTab] = useState<'join' | 'create'>(initialRoomCode ? 'join' : 'join');
+  const [tab, setTab] = useState<'join' | 'create'>('join');
   const [roomCode, setRoomCode] = useState(initialRoomCode.toUpperCase());
   const [playerName, setPlayerName] = useState('');
   const [avatar, setAvatar] = useState(AVATARS[0]);
@@ -94,7 +96,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-black/30 border border-white/10 mb-6">
           <button
             type="button"
-            onClick={() => setTab('join')}
+            onClick={() => {
+              setTab('join');
+              onClearError?.();
+            }}
             className={`py-3 rounded-xl font-display font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition ${
               tab === 'join'
                 ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30'
@@ -106,7 +111,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setTab('create')}
+            onClick={() => {
+              setTab('create');
+              onClearError?.();
+            }}
             className={`py-3 rounded-xl font-display font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition ${
               tab === 'create'
                 ? 'bg-gradient-to-r from-fuchsia-500 to-purple-600 text-white shadow-lg shadow-fuchsia-500/30'

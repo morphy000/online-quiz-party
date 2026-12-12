@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { ArrowRight, CheckCircle2, XCircle, Clock, Flame, Lightbulb, Trophy } from 'lucide-react';
-import { RoomState, formatScore } from '../types';
+import { RoomState, formatScore, pluralizePoints } from '../types';
 import { soundEngine } from '../lib/soundEngine';
 
 interface RevealScreenProps {
@@ -58,7 +58,7 @@ export const RevealScreen: React.FC<RevealScreenProps> = ({ room, onNext }) => {
             <div>
               <div className="font-display text-xl sm:text-2xl font-black text-white">
                 {room.myAnswer?.isCorrect
-                  ? `Молниеносно! +${formatScore(room.myAnswer.points || 0)} балла`
+                  ? `Молниеносно! +${formatScore(room.myAnswer.points || 0)} ${pluralizePoints(room.myAnswer.points || 0)}`
                   : room.myAnswer
                   ? 'Мимо! +0 баллов'
                   : 'Время вышло! +0 баллов'}
@@ -200,6 +200,35 @@ export const RevealScreen: React.FC<RevealScreenProps> = ({ room, onNext }) => {
               </div>
             );
           })}
+
+          {/* Show current player's own rank if outside top 8 at a big event */}
+          {room.me &&
+            (() => {
+              const myRankIdx = room.leaderboard.findIndex((p) => p.id === room.me?.id);
+              if (myRankIdx < 8) return null;
+              const p = room.leaderboard[myRankIdx];
+              return (
+                <>
+                  <div className="text-center text-xs text-white/40 font-bold py-0.5">• • •</div>
+                  <div className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border bg-gradient-to-r from-cyan-500/20 to-fuchsia-500/20 border-cyan-300/60">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-8 text-center font-display font-black text-lg shrink-0">
+                        #{myRankIdx + 1}
+                      </span>
+                      <span className="text-2xl shrink-0">{p.avatar}</span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm sm:text-base text-white truncate">
+                          {p.name} (ты)
+                        </div>
+                      </div>
+                    </div>
+                    <div className="font-display text-lg sm:text-xl font-black text-amber-300 tabular-nums shrink-0">
+                      {formatScore(p.score)}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
         </div>
 
         {/* Next Step CTA */}

@@ -26,6 +26,8 @@ export interface JoinRoomPayload {
   token?: string;
 }
 
+export type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
+
 class RealtimeTransport {
   private peerEngine: PeerMultiplayerEngine | null = null;
   private readonly staticMode = isStaticPeerMode();
@@ -39,6 +41,10 @@ class RealtimeTransport {
 
   isPeerMode(): boolean {
     return this.staticMode;
+  }
+
+  getHostQuestions(): QuizQuestion[] | null {
+    return this.staticMode && this.peerEngine ? this.peerEngine.getHostQuestions() : null;
   }
 
   subscribeState(
@@ -60,6 +66,21 @@ class RealtimeTransport {
     return () => {
       socket.off('room:state', onState);
       if (onSocketConnect) socket.off('connect', onSocketConnect);
+    };
+  }
+
+  subscribeConnectionStatus(onStatus: (status: ConnectionStatus) => void): () => void {
+    if (this.staticMode) {
+      return this.ensurePeer().onConnectionStatus(onStatus);
+    }
+    const socket = getSocket();
+    const handleConnect = () => onStatus('connected');
+    const handleDisconnect = () => onStatus('reconnecting');
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    return () => {
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
     };
   }
 

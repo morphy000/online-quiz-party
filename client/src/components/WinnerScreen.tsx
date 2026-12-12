@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Crown, Music, Volume2, VolumeX, RotateCcw, Sparkles, PartyPopper, LogOut } from 'lucide-react';
-import { RoomState, formatScore } from '../types';
+import { RoomState, formatScore, pluralizePoints } from '../types';
 import { soundEngine } from '../lib/soundEngine';
 import { FlyingCake } from './FlyingCake';
 
@@ -13,6 +13,7 @@ interface WinnerScreenProps {
 
 export const WinnerScreen: React.FC<WinnerScreenProps> = ({ room, onPlayAgain, onLeave }) => {
   const [muted, setMuted] = useState(soundEngine.isMuted());
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const top3 = room.leaderboard.slice(0, 3);
   const winners = room.leaderboard.filter((p) => room.winnerIds.includes(p.id));
   const primaryWinner = winners[0] || room.leaderboard[0];
@@ -49,6 +50,11 @@ export const WinnerScreen: React.FC<WinnerScreenProps> = ({ room, onPlayAgain, o
     fireCelebrationConfetti();
     if (!soundEngine.isMuted()) {
       soundEngine.playWinnerMusic();
+      window.setTimeout(() => {
+        if (soundEngine.isAudioSuspended()) {
+          setAudioBlocked(true);
+        }
+      }, 250);
     }
     const burst2 = window.setTimeout(fireCelebrationConfetti, 1900);
     return () => {
@@ -67,6 +73,8 @@ export const WinnerScreen: React.FC<WinnerScreenProps> = ({ room, onPlayAgain, o
   };
 
   const replayFanfare = () => {
+    soundEngine.unlock();
+    setAudioBlocked(false);
     setMuted(false);
     soundEngine.setMuted(false);
     soundEngine.playWinnerMusic();
@@ -119,6 +127,17 @@ export const WinnerScreen: React.FC<WinnerScreenProps> = ({ room, onPlayAgain, o
         </button>
       </div>
 
+      {audioBlocked && !muted && (
+        <button
+          type="button"
+          onClick={replayFanfare}
+          className="mb-4 px-5 py-2.5 rounded-2xl bg-amber-400 text-[#140e30] font-display font-black text-sm shadow-lg shadow-amber-400/40 animate-bounce flex items-center gap-2"
+        >
+          <Music className="w-4 h-4" />
+          Нажми, чтобы включить победную музыку! 🔊
+        </button>
+      )}
+
       {/* WINNER PLAQUE / BANNER ("Плашка победителю") */}
       {primaryWinner && (
         <div className="w-full max-w-2xl animate-banner-pop mb-3">
@@ -134,7 +153,7 @@ export const WinnerScreen: React.FC<WinnerScreenProps> = ({ room, onPlayAgain, o
                 <Sparkles className="w-4 h-4 text-pink-300" />
               </div>
 
-              <h1 className="font-display text-3xl sm:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-pink-300 drop-shadow-[0_4px_18px_rgba(251,191,36,0.45)]">
+              <h1 className="font-display text-3xl sm:text-5xl font-black break-words text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-pink-300 drop-shadow-[0_4px_18px_rgba(251,191,36,0.45)]">
                 {isCurrentUserWinner
                   ? '🏆 ТЫ ПОБЕДИЛ! 🎉'
                   : `🏆 ${winnerDisplayNames.toUpperCase()}!`}
@@ -149,7 +168,9 @@ export const WinnerScreen: React.FC<WinnerScreenProps> = ({ room, onPlayAgain, o
                       : `${winnerDisplayNames} забирает главный десерт!`}
                   </div>
                   <div className="text-xs sm:text-sm font-bold text-amber-200/90">
-                    Итоговый счёт: <span className="text-amber-300 font-black">{formatScore(primaryWinner.score)}</span> баллов • Правильных ответов: {primaryWinner.correctCount} из {room.totalQuestions}
+                    Итоговый счёт:{' '}
+                    <span className="text-amber-300 font-black">{formatScore(primaryWinner.score)}</span>{' '}
+                    {pluralizePoints(primaryWinner.score)} • Правильных ответов: {primaryWinner.correctCount} из {room.totalQuestions}
                   </div>
                 </div>
               </div>

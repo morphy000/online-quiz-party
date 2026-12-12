@@ -20,7 +20,11 @@ export const QuizEditorModal: React.FC<QuizEditorModalProps> = ({
   const [title, setTitle] = useState(initialTitle || 'Мой супер-квиз');
   const [questions, setQuestions] = useState<QuizQuestion[]>(
     initialQuestions.length > 0
-      ? initialQuestions.map((q) => ({ ...q, options: [...q.options] }))
+      ? initialQuestions.map((q) => {
+          const padded = [...q.options];
+          while (padded.length < 4) padded.push('');
+          return { ...q, options: padded.slice(0, 4) };
+        })
       : [
           {
             id: 'q-1',
@@ -34,10 +38,12 @@ export const QuizEditorModal: React.FC<QuizEditorModalProps> = ({
   const [error, setError] = useState('');
 
   const updateQuestion = (idx: number, patch: Partial<QuizQuestion>) => {
+    setError('');
     setQuestions((prev) => prev.map((q, i) => (i === idx ? { ...q, ...patch } : q)));
   };
 
   const updateOption = (qIdx: number, optIdx: number, val: string) => {
+    setError('');
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx) return q;

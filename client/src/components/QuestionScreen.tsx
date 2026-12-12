@@ -45,14 +45,19 @@ export const QuestionScreen: React.FC<QuestionScreenProps> = ({
 }) => {
   const durationMs = room.questionDurationMs || 20000;
   const [remainingMs, setRemainingMs] = useState<number>(durationMs);
+  const [localPickedOption, setLocalPickedOption] = useState<number | null>(null);
   const lastTickSecRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setLocalPickedOption(null);
+  }, [room.currentQuestionIndex]);
 
   useEffect(() => {
     lastTickSecRef.current = null;
     const updateTimer = () => {
       if (!room.questionEndsAt) return;
       const estimatedServerNow = Date.now() + clockOffsetMs;
-      const left = Math.max(0, room.questionEndsAt - estimatedServerNow);
+      const left = Math.max(0, Math.min(durationMs, room.questionEndsAt - estimatedServerNow));
       setRemainingMs(left);
 
       const sec = Math.ceil(left / 1000);
@@ -65,7 +70,7 @@ export const QuestionScreen: React.FC<QuestionScreenProps> = ({
     updateTimer();
     const interval = window.setInterval(updateTimer, 60);
     return () => window.clearInterval(interval);
-  }, [room.questionEndsAt, room.currentQuestionIndex, clockOffsetMs]);
+  }, [room.questionEndsAt, room.currentQuestionIndex, clockOffsetMs, durationMs]);
 
   const progress = Math.max(0, Math.min(1, remainingMs / durationMs));
   const secondsLeft = Math.ceil(remainingMs / 1000);
@@ -84,11 +89,13 @@ export const QuestionScreen: React.FC<QuestionScreenProps> = ({
   const timerColor =
     secondsLeft <= 5 ? '#fb7185' : secondsLeft <= 10 ? '#fbbf24' : '#38bdf8';
 
-  const hasAnswered = Boolean(room.myAnswer);
+  const pickedIndex = room.myAnswer ? room.myAnswer.optionIndex : localPickedOption;
+  const hasAnswered = pickedIndex !== null;
   const isSpectator = !room.me;
 
   const handleChoose = (idx: number) => {
     if (hasAnswered || isSpectator || remainingMs <= 0) return;
+    setLocalPickedOption(idx);
     soundEngine.playSelect();
     onSubmitAnswer(idx);
   };
@@ -191,7 +198,7 @@ export const QuestionScreen: React.FC<QuestionScreenProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 content-start">
         {room.question.options.map((opt, idx) => {
           const style = OPTION_STYLES[idx % OPTION_STYLES.length];
-          const isPicked = room.myAnswer?.optionIndex === idx;
+          const isPicked = pickedIndex === idx;
           const dimmed = hasAnswered && !isPicked;
 
           return (
@@ -225,10 +232,12 @@ export const QuestionScreen: React.FC<QuestionScreenProps> = ({
       {/* Bottom status / Host early finish */}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          {hasAnswered && room.myAnswer && (
+          {hasAnswered && (
             <div className="glass-pill px-5 py-3 rounded-2xl inline-flex items-center gap-2.5 text-sm font-bold text-emerald-200 border-emerald-400/35 bg-emerald-500/15 animate-banner-pop">
               <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-              Ответ принят за {room.myAnswer.elapsedSec} сек! Ждём остальных...
+              {room.myAnswer
+                ? `Ответ принят за ${room.myAnswer.elapsedSec} сек! Ждём остальных...`
+                : 'Отправляем ответ...'}
             </div>
           )}
           {isSpectator && (

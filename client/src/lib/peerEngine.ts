@@ -2,10 +2,10 @@ import Peer, { DataConnection } from 'peerjs';
 import { DEFAULT_QUIZZES } from '../data/defaultQuizzes';
 import { PlayerRow, QuizQuestion, RoomPhase, RoomState } from '../types';
 
-const QUESTION_DURATION_MS = 20000;
-const MAX_POINTS = 10;
-const MIN_CORRECT_POINTS = 1;
-const GRACE_MS = 500;
+export const QUESTION_DURATION_MS = 20000;
+export const MAX_POINTS = 10;
+export const MIN_CORRECT_POINTS = 1;
+export const GRACE_MS = 500;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PEER_PREFIX = 'quizparty-v1-';
 
@@ -55,6 +55,7 @@ interface InternalRoom {
 }
 
 type StateListener = (state: RoomState) => void;
+type ConnectionStatusListener = (status: 'connected' | 'reconnecting' | 'disconnected') => void;
 
 function randomCode(): string {
   let out = '';
@@ -70,11 +71,11 @@ function randomToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function roundScore(val: number): number {
+export function roundScore(val: number): number {
   return Math.round(val * 10) / 10;
 }
 
-function calculatePoints(elapsedMs: number, isCorrect: boolean): number {
+export function calculatePoints(elapsedMs: number, isCorrect: boolean): number {
   if (!isCorrect) return 0;
   const clamped = Math.max(0, Math.min(QUESTION_DURATION_MS, elapsedMs));
   if (clamped <= GRACE_MS) return MAX_POINTS;
@@ -83,7 +84,7 @@ function calculatePoints(elapsedMs: number, isCorrect: boolean): number {
   return Math.min(MAX_POINTS, Math.max(MIN_CORRECT_POINTS, roundScore(raw)));
 }
 
-function sanitizeQuestions(questions?: QuizQuestion[]): QuizQuestion[] {
+export function sanitizeQuestions(questions?: QuizQuestion[]): QuizQuestion[] {
   if (!Array.isArray(questions) || questions.length === 0) {
     return DEFAULT_QUIZZES[0].questions;
   }
@@ -113,30 +114,53 @@ function sanitizeQuestions(questions?: QuizQuestion[]): QuizQuestion[] {
 }
 
 /**
- * Serverless WebRTC multiplayer engine (PeerJS) so the app works 100% online
- * when hosted statically on GitHub Pages — with the Host browser acting as the
- * authoritative game server and friends connecting over WebRTC DataChannels.
+ * Serverless WebRTC multiplayer engine (PeerJS) with auto-reconnect for both
+ * Host signaling and Guest DataChannels — built to survive real live-event conditions
+ * (mobile screen locks, brief Wi-Fi drops, accidental refreshes).
  */
 export class PeerMultiplayerEngine {
   private peer: Peer | null = null;
   private hostRoom: InternalRoom | null = null;
-  private hostConnections = new Map<DataConnection, string>(); // conn -> playerToken
+  private hostConnections = new Map<DataConnection, string>();
   private clientConn: DataConnection | null = null;
   private clientToken: string | null = null;
+  private clientRoomCode: string | null = null;
   private pendingRequests = new Map<string, (res: Record<string, unknown>) => void>();
   private stateListeners = new Set<StateListener>();
+  private statusListeners = new Set<ConnectionStatusListener>();
   private heartbeatTimer: number | null = null;
+  private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
+  private intentionalDestroy = false;
 
   onState(cb: StateListener): () => void {
     this.stateListeners.add(cb);
     return () => this.stateListeners.delete(cb);
   }
 
+  onConnectionStatus(cb: ConnectionStatusListener): () => void {
+    this.statusListeners.add(cb);
+    return () => this.statusListeners.delete(cb);
+  }
+
+  private emitStatus(status: 'connected' | 'reconnecting' | 'disconnected') {
+    this.statusListeners.forEach((fn) => fn(status));
+  }
+
   private emitLocalState(state: RoomState) {
     this.stateListeners.forEach((fn) => fn(state));
   }
 
+  getHostQuestions(): QuizQuestion[] | null {
+    return this.hostRoom ? this.hostRoom.questions : null;
+  }
+
   destroy() {
+    this.intentionalDestroy = true;
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.heartbeatTimer) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -170,6 +194,9 @@ export class PeerMultiplayerEngine {
       this.peer = null;
     }
     this.pendingRequests.clear();
+    this.clientRoomCode = null;
+    this.clientToken = null;
+    this.reconnectAttempts = 0;
   }
 
   private clearRoomTimers(room: InternalRoom) {
@@ -293,10 +320,8 @@ export class PeerMultiplayerEngine {
     const room = this.hostRoom;
     if (!room) return;
 
-    // Emit to Host UI
     this.emitLocalState(this.buildStateForToken(room, room.hostToken));
 
-    // Send personalized state to each connected friend
     for (const [conn, token] of this.hostConnections.entries()) {
       if (conn.open && token) {
         try {
@@ -305,21 +330,25 @@ export class PeerMultiplayerEngine {
             state: this.buildStateForToken(room, token)
           });
         } catch {
-          // ignore send errors on closing channel
+          // ignore
         }
       }
     }
   }
 
-  async createRoom(payload: {
-    quizId?: string;
-    quizTitle?: string;
-    customQuestions?: QuizQuestion[];
-    hostName?: string;
-    hostAvatar?: string;
-    hostPlays?: boolean;
-  }): Promise<{ code?: string; token?: string; error?: string }> {
+  async createRoom(
+    payload: {
+      quizId?: string;
+      quizTitle?: string;
+      customQuestions?: QuizQuestion[];
+      hostName?: string;
+      hostAvatar?: string;
+      hostPlays?: boolean;
+    },
+    attempt = 0
+  ): Promise<{ code?: string; token?: string; error?: string }> {
     this.destroy();
+    this.intentionalDestroy = false;
 
     let questions = DEFAULT_QUIZZES[0].questions;
     let resolvedTitle = payload.quizTitle || DEFAULT_QUIZZES[0].title;
@@ -393,6 +422,7 @@ export class PeerMultiplayerEngine {
         }
 
         this.hostRoom = room;
+        this.emitStatus('connected');
         this.bindHostPeerEvents(peer);
         this.broadcastHostState();
         resolve({ code, token: hostToken });
@@ -403,6 +433,11 @@ export class PeerMultiplayerEngine {
           settled = true;
           window.clearTimeout(timeout);
           this.destroy();
+          // Retry automatically if random code happened to collide
+          if (err.type === 'unavailable-id' && attempt < 3) {
+            void this.createRoom(payload, attempt + 1).then(resolve);
+            return;
+          }
           resolve({ error: `Ошибка сети (${err.type || 'peer'}). Попробуйте ещё раз.` });
         }
       });
@@ -410,6 +445,26 @@ export class PeerMultiplayerEngine {
   }
 
   private bindHostPeerEvents(peer: Peer) {
+    // Keep Host signaling socket alive so late-joining friends can ALWAYS connect
+    peer.on('disconnected', () => {
+      if (!this.intentionalDestroy && this.hostRoom && !peer.destroyed) {
+        this.emitStatus('reconnecting');
+        window.setTimeout(() => {
+          if (!this.intentionalDestroy && this.peer === peer && !peer.destroyed && peer.disconnected) {
+            try {
+              peer.reconnect();
+            } catch {
+              // ignore
+            }
+          }
+        }, 1200);
+      }
+    });
+
+    peer.on('open', () => {
+      this.emitStatus('connected');
+    });
+
     peer.on('connection', (conn) => {
       this.hostConnections.set(conn, '');
 
@@ -432,7 +487,11 @@ export class PeerMultiplayerEngine {
         }
 
         if (conn.open) {
-          conn.send({ type: 'res', reqId: msg.reqId, result });
+          try {
+            conn.send({ type: 'res', reqId: msg.reqId, result });
+          } catch {
+            // ignore
+          }
         }
       });
 
@@ -440,6 +499,9 @@ export class PeerMultiplayerEngine {
         const token = this.hostConnections.get(conn);
         this.hostConnections.delete(conn);
         if (!token || !this.hostRoom) return;
+        // Only mark offline if no newer connection has already replaced this token
+        const stillHasConn = Array.from(this.hostConnections.values()).includes(token);
+        if (stillHasConn) return;
         const player = this.hostRoom.players.get(token);
         if (player) {
           player.connected = false;
@@ -463,7 +525,7 @@ export class PeerMultiplayerEngine {
           }
         }
       }
-    }, 15000);
+    }, 12000);
   }
 
   private handleHostPlayerJoin(
@@ -490,8 +552,18 @@ export class PeerMultiplayerEngine {
 
     const lower = cleanName.toLowerCase();
     for (const p of room.players.values()) {
-      if (p.name.toLowerCase() === lower && p.connected) {
-        return { error: 'Игрок с таким именем уже в комнате. Выберите другое имя!' };
+      if (p.name.toLowerCase() === lower) {
+        if (p.connected) {
+          return { error: 'Игрок с таким именем уже в комнате. Выберите другое имя!' };
+        }
+        // Reclaim disconnected player's slot & score seamlessly if they reopen the page!
+        p.connected = true;
+        if (typeof payload.avatar === 'string' && payload.avatar) {
+          p.avatar = payload.avatar;
+        }
+        this.hostConnections.set(conn, p.token);
+        this.broadcastHostState();
+        return { code: room.code, token: p.token, isHost: false, reconnected: true };
       }
     }
 
@@ -666,7 +738,7 @@ export class PeerMultiplayerEngine {
     this.broadcastHostState();
   }
 
-  // Friend / Guest side
+  // Friend / Guest side with automatic reconnection on mobile wake/blip
   async joinRoom(payload: {
     code: string;
     name?: string;
@@ -674,9 +746,18 @@ export class PeerMultiplayerEngine {
     token?: string;
   }): Promise<{ code?: string; token?: string; error?: string }> {
     this.destroy();
+    this.intentionalDestroy = false;
     const normalizedCode = String(payload.code || '').trim().toUpperCase();
     if (!normalizedCode) return { error: 'Введите код комнаты!' };
+    this.clientRoomCode = normalizedCode;
 
+    return this.connectAsGuest(normalizedCode, payload);
+  }
+
+  private connectAsGuest(
+    normalizedCode: string,
+    payload: { name?: string; avatar?: string; token?: string }
+  ): Promise<{ code?: string; token?: string; error?: string }> {
     return new Promise((resolve) => {
       let settled = false;
       const peer = new Peer({
@@ -689,7 +770,9 @@ export class PeerMultiplayerEngine {
         if (settled) return;
         settled = true;
         window.clearTimeout(timeout);
-        if (res.error) this.destroy();
+        if (res.error && !this.clientToken) {
+          this.destroy();
+        }
         resolve(res);
       };
 
@@ -704,10 +787,12 @@ export class PeerMultiplayerEngine {
         this.clientConn = conn;
 
         conn.on('open', () => {
+          this.reconnectAttempts = 0;
+          this.emitStatus('connected');
           this.sendClientRequest('room:join', {
             name: payload.name,
             avatar: payload.avatar,
-            token: payload.token
+            token: payload.token || this.clientToken || undefined
           }).then((res) => {
             if (typeof res.token === 'string') {
               this.clientToken = res.token;
@@ -735,19 +820,65 @@ export class PeerMultiplayerEngine {
           }
         });
 
+        conn.on('close', () => {
+          if (!settled) {
+            finish({ error: 'Соединение с комнатой было разорвано.' });
+            return;
+          }
+          this.scheduleGuestReconnect();
+        });
+
         conn.on('error', () => {
-          finish({ error: 'Не удалось соединиться с комнатой. Проверьте код!' });
+          if (!settled) {
+            finish({ error: 'Не удалось соединиться с комнатой. Проверьте код!' });
+          } else {
+            this.scheduleGuestReconnect();
+          }
         });
       });
 
       peer.on('error', (err) => {
-        if (err.type === 'peer-unavailable') {
-          finish({ error: 'Комната с таким кодом не найдена. Проверьте код!' });
-        } else {
-          finish({ error: 'Не удалось подключиться к комнате. Попробуйте снова!' });
+        if (!settled) {
+          if (err.type === 'peer-unavailable') {
+            finish({ error: 'Комната с таким кодом не найдена. Проверьте код!' });
+          } else {
+            finish({ error: 'Не удалось подключиться к комнате. Попробуйте снова!' });
+          }
         }
       });
     });
+  }
+
+  private scheduleGuestReconnect() {
+    if (this.intentionalDestroy || !this.clientRoomCode || !this.clientToken) return;
+    if (this.reconnectTimer) return;
+    if (this.reconnectAttempts >= 6) {
+      this.emitStatus('disconnected');
+      return;
+    }
+
+    this.reconnectAttempts += 1;
+    this.emitStatus('reconnecting');
+    const delayMs = Math.min(8000, 1200 * this.reconnectAttempts);
+    const code = this.clientRoomCode;
+    const token = this.clientToken;
+
+    this.reconnectTimer = window.setTimeout(async () => {
+      this.reconnectTimer = null;
+      if (this.intentionalDestroy) return;
+      if (this.peer) {
+        try {
+          this.peer.destroy();
+        } catch {
+          // ignore
+        }
+        this.peer = null;
+      }
+      const res = await this.connectAsGuest(code, { token });
+      if (res.error && !this.intentionalDestroy) {
+        this.scheduleGuestReconnect();
+      }
+    }, delayMs);
   }
 
   private sendClientRequest(
