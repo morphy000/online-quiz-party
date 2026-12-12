@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Nunito', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 15% 15%, #231454 0%, #0e0f2b 45%, #07081a 100%);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Rubik', 'Nunito', system-ui, sans-serif;
+  }
+}
+
+@layer components {
+  .glass-card {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 100%);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+
+  .glass-pill {
+    background: rgba(255, 255, 255, 0.09);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+
+  .arcade-btn {
+    transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.12s ease, filter 0.15s ease;
+  }
+
+  .arcade-btn:active:not(:disabled) {
+    transform: translateY(4px) scale(0.985);
+  }
+
+  .winner-shimmer-bg {
+    background: linear-gradient(
+      110deg,
+      #f59e0b 0%,
+      #fde047 22%,
+      #f472b6 45%,
+      #a855f7 68%,
+      #fde047 85%,
+      #f59e0b 100%
+    );
+    background-size: 240% 100%;
+    animation: shimmer 3.2s linear infinite;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+@keyframes flameFlicker {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1) rotate(-2deg);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scaleY(1.18) scaleX(0.9) rotate(3deg);
+    opacity: 1;
+  }
+}
+
+.animate-flame {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: flameFlicker 0.55s ease-in-out infinite alternate;
+}
